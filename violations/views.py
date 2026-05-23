@@ -1139,3 +1139,228 @@ def export_pdf_view(request):
     response = HttpResponse(buf.read(), content_type='application/pdf')
     response['Content-Disposition'] = f'attachment; filename="violations_{len(records)}.pdf"'
     return response
+
+
+# ══════════════════════════════════════════════════════════════════
+# USAGE TRACKING — تتبع الاستغلال وحساب مقابل الانتفاع
+# ══════════════════════════════════════════════════════════════════
+from .models import MinistryDecision, UsageType, ViolationUsage
+from decimal import Decimal
+
+@login_required(login_url='login')
+def usage_list_api(request, pk):
+    """قائمة سجلات الاستغلال لقطعة أرض + الإجمالي"""
+    v = get_object_or_404(Violation, pk=pk)
+    usages = ViolationUsage.objects.filter(violation=v).select_related(
+        'usage_type', 'created_by', 'approved_by'
+    ).order_by('date_from')
+
+    role = get_role(request.user)
+    # المشرف والمدير يرون كل السجلات — مدخل البيانات يرى المعتمدة وسجلاته
+    if role not in ('supervisor', 'manager'):
+        usages = usages.filter(
+            models.Q(status='approved') | models.Q(created_by=request.user)
+        )
+
+    def fmt_date(d):
+        return d.strftime('%Y-%m-%d') if d else None
+
+    records = []
+    for u in usages:
+        records.append({
+            'id':              u.id,
+            'occupant_name':   u.occupant_name,
+            'activity_desc':   u.activity_desc,
+            'usage_type_id':   u.usage_type_id,
+            'usage_type_name': u.usage_type.name if u.usage_type else '—',
+            'zone':            u.zone,
+            'zone_label':      u.get_zone_display(),
+            'area':            u.area,
+            'date_from':       fmt_date(u.date_from),
+            'date_to':         fmt_date(u.date_to),
+            'is_ongoing':      u.is_ongoing,
+            'days':            u.days,
+            'rate_per_year':   float(u.rate_per_year),
+            'calculated_value':float(u.calculated_value),
+            'amount_paid':     float(u.amount_paid),
+            'remaining':       float(u.remaining),
+            'status':          u.status,
+            'notes':           u.notes,
+            'created_by':      u.created_by.get_full_name() or u.created_by.username if u.created_by else '—',
+            'created_at':      u.created_at.strftime('%Y-%m-%d') if u.created_at else None,
+        })
+
+    total_value   = sum(float(u.calculated_value) for u in usages if u.status == 'approved')
+    total_paid    = sum(float(u.amount_paid)       for u in usages if u.status == 'approved')
+    total_remain  = total_value - total_paid
+
+    return JsonResponse({
+        'records':      records,
+        'total_value':  total_value,
+        'total_paid':   total_paid,
+        'total_remain': total_remain,
+        'count':        len(records),
+    })
+
+
+@login_required(login_url='login')
+def usage_add_api(request, pk):
+    """إضافة سجل استغلال جديد"""
+    v    = get_object_or_404(Violation, pk=pk)
+    role = get_role(request.user)
+    if role not in ('data_entry', 'supervisor', 'manager'):
+        return JsonResponse({'error': 'غير مصرح'}, status=403)
+    if request.method != 'POST':
+        return JsonResponse({'error': 'POST only'}, status=405)
+    try:
+        data = json.loads(request.body)
+    except Exception:
+        return JsonResponse({'error': 'بيانات غير صالحة'}, status=400)
+
+    required = ['occupant_name', 'date_from', 'area']
+    missing  = [f for f in required if not str(data.get(f, '')).strip()]
+    if missing:
+        return JsonResponse({'error': f'حقول مطلوبة: {", ".join(missing)}'}, status=400)
+
+    try:
+        from datetime import date as date_type
+        from datetime import datetime
+
+        date_from = datetime.strptime(data['date_from'], '%Y-%m-%d').date()
+        date_to   = None
+        is_ongoing= bool(data.get('is_ongoing', False))
+        if not is_ongoing and data.get('date_to'):
+            date_to = datetime.strptime(data['date_to'], '%Y-%m-%d').date()
+
+        usage_type = None
+        if data.get('usage_type_id'):
+            usage_type = UsageType.objects.filter(pk=data['usage_type_id']).first()
+
+        # الفئة السنوية من نوع الاستغلال + المنطقة
+        zone = data.get('zone', 'other')
+        rate = 0
+        if usage_type:
+            rate = usage_type.get_rate(zone)
+
+        status = 'approved' if role in ('supervisor', 'manager') else 'pending'
+
+        u = ViolationUsage.objects.create(
+            violation      = v,
+            usage_type     = usage_type,
+            occupant_name  = data['occupant_name'].strip(),
+            activity_desc  = data.get('activity_desc', '').strip(),
+            zone           = zone,
+            area           = float(data['area']),
+            date_from      = date_from,
+            date_to        = date_to,
+            is_ongoing     = is_ongoing,
+            rate_per_year  = Decimal(str(rate)),
+            amount_paid    = Decimal(str(data.get('amount_paid', 0) or 0)),
+            notes          = data.get('notes', '').strip(),
+            status         = status,
+            created_by     = request.user,
+        )
+        # حساب القيمة تلقائياً
+        u.calculated_value = Decimal(str(u.calculate_value()))
+        u.save(update_fields=['calculated_value'])
+
+        log_action(request, 'add', f'سجل استغلال — {v.code} — {u.occupant_name}')
+        return JsonResponse({
+            'success': True,
+            'id':      u.id,
+            'calculated_value': float(u.calculated_value),
+            'message': 'تم الحفظ وإرساله للمراجعة' if status == 'pending' else 'تم الحفظ والاعتماد',
+        })
+    except Exception as e:
+        import traceback
+        return JsonResponse({'error': str(e), 'trace': traceback.format_exc()}, status=500)
+
+
+@login_required(login_url='login')
+def usage_approve_api(request, pk, usage_id):
+    """موافقة/رفض سجل استغلال"""
+    role = get_role(request.user)
+    if role not in ('supervisor', 'manager'):
+        return JsonResponse({'error': 'غير مصرح'}, status=403)
+    try:
+        data   = json.loads(request.body)
+        action = data.get('action')  # 'approve' or 'reject'
+        u = get_object_or_404(ViolationUsage, pk=usage_id, violation_id=pk)
+        u.status      = 'approved' if action == 'approve' else 'rejected'
+        u.approved_by = request.user
+        u.save(update_fields=['status', 'approved_by'])
+        log_action(request, 'approve', f'سجل استغلال #{usage_id} — {u.get_status_display()}')
+        return JsonResponse({'success': True, 'status': u.status})
+    except Exception as e:
+        return JsonResponse({'error': str(e)}, status=500)
+
+
+@login_required(login_url='login')
+def usage_calculate_preview(request, pk):
+    """حساب مبدئي لمقابل الانتفاع قبل الحفظ"""
+    try:
+        data = json.loads(request.body)
+        from datetime import datetime
+        from django.utils import timezone
+
+        date_from  = datetime.strptime(data['date_from'], '%Y-%m-%d').date()
+        is_ongoing = bool(data.get('is_ongoing', False))
+        date_to    = timezone.now().date() if is_ongoing else (
+            datetime.strptime(data['date_to'], '%Y-%m-%d').date()
+            if data.get('date_to') else timezone.now().date()
+        )
+        area  = float(data.get('area', 0))
+        zone  = data.get('zone', 'other')
+
+        # الحساب بالقرارات المتعاقبة
+        decisions = MinistryDecision.objects.filter(
+            date_from__lte=date_to
+        ).order_by('date_from')
+
+        breakdown = []
+        total_per_m2 = 0.0
+
+        for dec in decisions:
+            d_start = dec.date_from
+            d_end   = dec.date_to or date_to
+            overlap_start = max(date_from, d_start)
+            overlap_end   = min(date_to, d_end)
+            if overlap_start > overlap_end:
+                continue
+            days      = (overlap_end - overlap_start).days
+            rate      = float(dec.rate_per_year)
+            val_per_m2= days * (rate / 365.0)
+            total_per_m2 += val_per_m2
+            breakdown.append({
+                'decision':    dec.decision_number,
+                'date_from':   overlap_start.strftime('%Y-%m-%d'),
+                'date_to':     overlap_end.strftime('%Y-%m-%d'),
+                'days':        days,
+                'rate':        rate,
+                'value_per_m2':round(val_per_m2, 4),
+            })
+
+        total = round(total_per_m2 * area, 2)
+        days_total = (date_to - date_from).days
+
+        return JsonResponse({
+            'success':      True,
+            'breakdown':    breakdown,
+            'total_per_m2': round(total_per_m2, 4),
+            'total_value':  total,
+            'days_total':   days_total,
+            'area':         area,
+        })
+    except Exception as e:
+        return JsonResponse({'error': str(e)}, status=500)
+
+
+@login_required(login_url='login')
+def usage_types_api(request):
+    """قائمة أنواع الاستغلال للقوائم المنسدلة"""
+    types = list(UsageType.objects.filter(is_active=True).values(
+        'id', 'name', 'article',
+        'rate_warraq', 'rate_aswan', 'rate_other',
+        'rate_urban_in', 'rate_urban_out',
+    ))
+    return JsonResponse({'types': types})

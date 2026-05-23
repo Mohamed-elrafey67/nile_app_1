@@ -28,8 +28,8 @@ COLUMNS = [
     ('occupant',           'اسم المستغل',              20),
     ('basin',              'اسم الحوض',                22),
     ('description',        'وصف الاستغلال',            18),
-    ('area_nile_bank',     'تعدي على الجسر م²',        14),
-    ('area_public',        'تعدي على المنفعة م²',      14),
+    ('area_nile_bank',     'مساحة على الجسر م²',        14),
+    ('area_public',        'مساحة على المنفعة م²',      14),
     ('area_outside',       'خارج الحياض م²',           13),
     ('area_total',         'المسطح الإجمالي م²',       16),
     ('status',             'الحالة',                    10),
@@ -44,7 +44,7 @@ STATUS_AR = {'approved': 'معتمد', 'pending': 'في الانتظار', 'reje
 def export_excel(records, filters=None, user=None):
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = 'الأراضي طرح النهر'
+    ws.title = 'أراضي طرح النهر'
     ws.sheet_view.rightToLeft = True
 
     # ── Colors ──
@@ -240,7 +240,7 @@ def export_pdf(records, filters=None, user=None):
         pagesize=landscape(A4),
         rightMargin=1.5*cm, leftMargin=1.5*cm,
         topMargin=2*cm, bottomMargin=2*cm,
-        title='تقرير اراضي طرح النهر',
+        title='تقرير أراضي طرح النهر',
     )
 
     styles = getSampleStyleSheet()
@@ -337,7 +337,7 @@ def export_pdf(records, filters=None, user=None):
     elements.append(Spacer(1, 0.5*cm))
     elements.append(HRFlowable(width='100%', thickness=1,
                                 color=colors.HexColor('#CCCCCC'), spaceAfter=6))
-    summary_text = (f'إجمالي المساحة : {total_area:,.2f} م²   |   '
+    summary_text = (f'إجمالي المساحة المتعدى عليها: {total_area:,.2f} م²   |   '
                     f'عدد السجلات: {len(records)}')
     elements.append(Paragraph(summary_text, subtitle_style))
 

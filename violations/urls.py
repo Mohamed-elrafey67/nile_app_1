@@ -34,6 +34,13 @@ urlpatterns = [
     path('api/shapefile/preview/',        views.shapefile_preview_api, name='shapefile_preview'),
     path('api/shapefile/import/',         views.shapefile_import_api,  name='shapefile_import'),
 
+    # Usage Tracking — تتبع الاستغلال
+    path('api/violations/<int:pk>/usages/',              views.usage_list_api,        name='usage_list'),
+    path('api/violations/<int:pk>/usages/add/',          views.usage_add_api,         name='usage_add'),
+    path('api/violations/<int:pk>/usages/<int:usage_id>/approve/', views.usage_approve_api, name='usage_approve'),
+    path('api/violations/<int:pk>/usages/calculate/',    views.usage_calculate_preview, name='usage_calculate'),
+    path('api/usage-types/',                             views.usage_types_api,       name='usage_types'),
+
     # Export
     path('api/export/excel/', views.export_excel_view, name='export_excel'),
     path('api/export/pdf/',   views.export_pdf_view,   name='export_pdf'),

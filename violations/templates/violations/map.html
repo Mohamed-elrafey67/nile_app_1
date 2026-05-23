@@ -9,6 +9,21 @@
 
   <script src="{% static 'violations/libs/leaflet/leaflet.js' %}"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script>
+  // دوال تُستدعى من onclick في HTML — تُعرَّف مبكراً قبل الكتلة الرئيسية
+  function closeAddUsageModal() {
+    var modal   = document.getElementById('modal-add-usage');
+    var overlay = document.getElementById('modal-overlay');
+    var detail  = document.getElementById('modal-detail');
+    if (modal)   modal.classList.remove('open');
+    if (overlay && detail && !detail.classList.contains('open'))
+      overlay.style.display = 'none';
+  }
+  function openShapefileModal() {
+    // سيُعاد تعريفها لاحقاً — placeholder لمنع الخطأ
+    if (window._openShapefileModalFull) window._openShapefileModalFull();
+  }
+  </script>
   <link rel="stylesheet" href="{% static 'violations/libs/fontawesome/css/all.min.css' %}"/>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -546,6 +561,34 @@
 </div>
 
 <!-- ══════════════════════════════════════════════════ -->
+<!-- MODAL: إضافة سجل استغلال                         -->
+<!-- ══════════════════════════════════════════════════ -->
+<div id="modal-add-usage" style="position:fixed;top:50%;left:50%;
+  transform:translate(-50%,-50%);width:640px;max-width:96vw;max-height:90vh;
+  background:#fff;border-radius:12px;box-shadow:0 8px 40px rgba(0,0,0,.3);
+  z-index:3200;overflow:hidden;flex-direction:column;">
+  <div style="background:linear-gradient(135deg,#0d3b6e,#1a6ea8);color:#fff;
+    padding:12px 18px;display:flex;justify-content:space-between;align-items:center;flex-shrink:0;">
+    <span style="font-weight:700;font-size:.95rem;">
+      <i class="fa fa-plus-circle" style="margin-left:8px;"></i>إضافة سجل استغلال
+    </span>
+    <span onclick="closeAddUsageModal()" style="cursor:pointer;font-size:1.1rem;opacity:.8;">✕</span>
+  </div>
+  <div id="modal-add-usage-body" style="flex:1;overflow-y:auto;padding:18px;"></div>
+  <div style="padding:12px 18px;border-top:1px solid #eee;display:flex;
+    gap:8px;background:#fafbfd;flex-shrink:0;">
+    <button onclick="saveUsageRecord()" id="au-save-btn"
+      style="padding:9px 22px;background:#27ae60;color:#fff;border:none;
+      border-radius:7px;cursor:pointer;font-family:inherit;font-size:.85rem;font-weight:700;">
+      <i class="fa fa-save"></i> حفظ
+    </button>
+    <button onclick="closeAddUsageModal()"
+      style="padding:9px 18px;background:#fff;color:#666;border:1.5px solid #ddd;
+      border-radius:7px;cursor:pointer;font-family:inherit;font-size:.83rem;">إلغاء</button>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════ -->
 <!-- PENDING LIST MODAL -->
 <!-- ══════════════════════════════════════════════════ -->
 <div id="modal-pending" style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);
@@ -585,13 +628,33 @@
     </div>
   </div>
 
-  <!-- ── المحتوى: عمودان ── -->
+  <!-- ── تبويبات ── -->
+  <div style="display:flex;background:var(--color-background-secondary, #f5f7fa);
+    border-bottom:0.5px solid #e0e8f0;flex-shrink:0;" id="detail-tabs">
+    <div class="detail-tab active" onclick="switchDetailTab('data',this)"
+      style="padding:8px 18px;font-size:.82rem;cursor:pointer;color:#0d3b6e;
+      border-bottom:2px solid #0d3b6e;font-weight:600;">البيانات</div>
+    <div class="detail-tab" onclick="switchDetailTab('usage',this)"
+      style="padding:8px 18px;font-size:.82rem;cursor:pointer;color:#888;
+      border-bottom:2px solid transparent;">
+      سجلات الاستغلال
+      <span id="usage-count-badge" style="display:none;background:#e74c3c;color:#fff;
+        font-size:.68rem;padding:1px 6px;border-radius:10px;margin-right:4px;"></span>
+    </div>
+  </div>
   <div style="flex:1;display:flex;overflow:hidden;">
 
-    <!-- ── العمود الأيمن: البيانات (45%) ── -->
-    <div id="detail-modal-body"
-      style="width:45%;min-width:320px;overflow-y:auto;padding:16px;
-      border-left:1px solid #e0e8f0;background:#fff;flex-shrink:0;">
+    <!-- ── العمود الأيمن: البيانات + الاستغلال (45%) ── -->
+    <div style="width:45%;min-width:320px;display:flex;flex-direction:column;
+      border-left:1px solid #e0e8f0;background:#fff;flex-shrink:0;overflow:hidden;">
+
+      <!-- تبويب البيانات -->
+      <div id="detail-panel-data" style="flex:1;overflow-y:auto;padding:16px;">
+      </div>
+
+      <!-- تبويب الاستغلال -->
+      <div id="detail-panel-usage" style="flex:1;overflow-y:auto;padding:16px;display:none;">
+      </div>
     </div>
 
     <!-- ── العمود الأيسر: الخريطة المساحية (55%) ── -->
@@ -705,8 +768,8 @@
   .status-rejected { background:#f8d7da; color:#721c24; }
   .note-item { background:#f8f9fa; border-radius:6px; padding:8px 10px; margin-bottom:6px; }
   .note-user { font-size:.72rem; color:#888; margin-top:4px; }
-  #modal-form, #modal-pending, #modal-detail { display:none !important; }
-  #modal-form.open, #modal-pending.open, #modal-detail.open { display:flex !important; }
+  #modal-form, #modal-pending, #modal-detail, #modal-add-usage { display:none !important; }
+  #modal-form.open, #modal-pending.open, #modal-detail.open, #modal-add-usage.open { display:flex !important; }
 
   @keyframes pulse {
     0%   { transform: scale(1); }
@@ -756,6 +819,15 @@
 
 // ══════════════════════════════════════════
 // GLOBAL VARIABLES — defined first
+
+// تُعرَّف هنا مبكراً لأن HTML يستدعيها مباشرة
+function closeAddUsageModal() {
+  document.getElementById('modal-add-usage').classList.remove('open');
+  var detailOpen = document.getElementById('modal-detail').classList.contains('open');
+  if (!detailOpen) {
+    document.getElementById('modal-overlay').style.display = 'none';
+  }
+}
 // ══════════════════════════════════════════
 var ROLE            = "{{ role }}";
 var pickingLocation = false;
@@ -1162,14 +1234,424 @@ function showDetail(r) {
 // ══════════════════════════════════════════
 // DETAIL MODAL — نافذة تفاصيل قطعة الأرض
 // ══════════════════════════════════════════
-// ── متغير عالمي لتخزين بيانات القطعة المفتوحة (للطباعة) ──
-var _currentDetailData = null;
+// ══════════════════════════════════════════
+// ══════════════════════════════════════════
+// تبويبات نافذة التفاصيل
+// ══════════════════════════════════════════
+var _currentDetailData  = null;
+var _currentViolationId = null;
+
+function switchDetailTab(name, el) {
+  document.querySelectorAll('.detail-tab').forEach(function(t) {
+    t.style.color       = '#888';
+    t.style.borderBottom= '2px solid transparent';
+    t.style.fontWeight  = 'normal';
+  });
+  el.style.color       = '#0d3b6e';
+  el.style.borderBottom= '2px solid #0d3b6e';
+  el.style.fontWeight  = '600';
+
+  // تبديل المحتوى
+  document.getElementById('detail-panel-data').style.display  = name === 'data'  ? 'block' : 'none';
+  document.getElementById('detail-panel-usage').style.display = name === 'usage' ? 'block' : 'none';
+
+  // تحميل سجلات الاستغلال عند أول فتح
+  if (name === 'usage' && _currentViolationId) {
+    loadUsageRecords(_currentViolationId);
+  }
+}
+
+// ══════════════════════════════════════════
+// سجلات الاستغلال — تحميل وعرض
+// ══════════════════════════════════════════
+var _usageTypes = [];
+
+function loadUsageTypes() {
+  if (_usageTypes.length) return Promise.resolve(_usageTypes);
+  return fetch('/api/usage-types/')
+    .then(function(r) { return r.json(); })
+    .then(function(d) { _usageTypes = d.types || []; return _usageTypes; });
+}
+
+function loadUsageRecords(violationId) {
+  var panel = document.getElementById('detail-panel-usage');
+  panel.innerHTML = '<div style="text-align:center;padding:30px;color:#888;">' +
+    '<i class="fa fa-spinner fa-spin"></i> جاري التحميل...</div>';
+
+  fetch('/api/violations/' + violationId + '/usages/')
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      var html = renderUsagePanel(data, violationId);
+      panel.innerHTML = html;
+      // تحديث الشارة
+      var badge = document.getElementById('usage-count-badge');
+      if (badge) {
+        badge.textContent = data.count;
+        badge.style.display = data.count ? 'inline' : 'none';
+      }
+    })
+    .catch(function() {
+      panel.innerHTML = '<div style="color:#e74c3c;padding:20px;text-align:center;">حدث خطأ في التحميل</div>';
+    });
+}
+
+function renderUsagePanel(data, violationId) {
+  var records = data.records || [];
+  var fmt     = function(n) { return Number((n||0).toFixed(2)).toLocaleString('ar'); };
+  var canEdit = (ROLE === 'data_entry' || ROLE === 'supervisor' || ROLE === 'manager');
+  var canApprove = (ROLE === 'supervisor' || ROLE === 'manager');
+
+  var html = '';
+
+  // ── جدول السجلات ──────────────────────────────────
+  if (records.length) {
+    html += '<div style="overflow-x:auto;margin-bottom:12px;">';
+    html += '<table style="width:100%;border-collapse:collapse;font-size:.78rem;">';
+    html += '<thead><tr style="background:#f0f4f9;">';
+    html += '<th style="padding:6px 8px;text-align:right;font-weight:600;color:#0d3b6e;border-bottom:2px solid #dce3ef;">#</th>';
+    html += '<th style="padding:6px 8px;text-align:right;font-weight:600;color:#0d3b6e;border-bottom:2px solid #dce3ef;">المستغل</th>';
+    html += '<th style="padding:6px 8px;text-align:right;font-weight:600;color:#0d3b6e;border-bottom:2px solid #dce3ef;">النوع</th>';
+    html += '<th style="padding:6px 8px;text-align:right;font-weight:600;color:#0d3b6e;border-bottom:2px solid #dce3ef;">المدة</th>';
+    html += '<th style="padding:6px 8px;text-align:right;font-weight:600;color:#0d3b6e;border-bottom:2px solid #dce3ef;">المساحة</th>';
+    html += '<th style="padding:6px 8px;text-align:right;font-weight:600;color:#0d3b6e;border-bottom:2px solid #dce3ef;">مقابل الانتفاع</th>';
+    html += '<th style="padding:6px 8px;text-align:right;font-weight:600;color:#0d3b6e;border-bottom:2px solid #dce3ef;">الحالة</th>';
+    html += '<th style="padding:6px 8px;border-bottom:2px solid #dce3ef;"></th>';
+    html += '</tr></thead><tbody>';
+
+    records.forEach(function(r, i) {
+      var statusColor = {pending:'#856404', approved:'#155724', rejected:'#721c24'}[r.status] || '#333';
+      var statusBg    = {pending:'#fff3cd', approved:'#d4edda', rejected:'#f8d7da'}[r.status] || '#eee';
+      var statusLabel = {pending:'انتظار', approved:'معتمد', rejected:'مرفوض'}[r.status] || r.status;
+      var dateStr     = r.date_from + ' ← ' + (r.is_ongoing ? '<span style="color:#856404">مستمر</span>' : (r.date_to || '—'));
+      var fill        = i % 2 === 0 ? '#fff' : '#f8f9fa';
+
+      html += '<tr style="background:' + fill + ';border-bottom:0.5px solid #eef0f5;">';
+      html += '<td style="padding:6px 8px;color:#888;">' + (i+1) + '</td>';
+      html += '<td style="padding:6px 8px;font-weight:500;">' + r.occupant_name + '</td>';
+      html += '<td style="padding:6px 8px;"><span style="background:#e8f0fe;color:#185fa5;' +
+        'font-size:.72rem;padding:2px 7px;border-radius:10px;">' + r.usage_type_name + '</span></td>';
+      html += '<td style="padding:6px 8px;white-space:nowrap;font-size:.72rem;">' + dateStr + '</td>';
+      html += '<td style="padding:6px 8px;text-align:left;">' + fmt(r.area) + ' م²</td>';
+      html += '<td style="padding:6px 8px;text-align:left;font-weight:600;color:#0d3b6e;">' +
+        fmt(r.calculated_value) + ' ج</td>';
+      html += '<td style="padding:6px 8px;"><span style="background:' + statusBg +
+        ';color:' + statusColor + ';font-size:.7rem;padding:2px 8px;border-radius:10px;">' +
+        statusLabel + '</span></td>';
+      html += '<td style="padding:4px 6px;white-space:nowrap;">';
+      html += '<button onclick="showUsageDetail(' + r.id + ',' + violationId + ')" ' +
+        'style="background:transparent;border:0.5px solid #ddd;border-radius:4px;' +
+        'padding:3px 7px;cursor:pointer;font-size:.7rem;color:#555;" title="تفاصيل الحساب">' +
+        '<i class="fa fa-calculator"></i></button> ';
+      if (canApprove && r.status === 'pending') {
+        html += '<button onclick="approveUsage(' + r.id + ',' + violationId + ',\'approve\')" ' +
+          'style="background:#27ae60;border:none;border-radius:4px;padding:3px 7px;' +
+          'cursor:pointer;font-size:.7rem;color:#fff;" title="موافقة">' +
+          '<i class="fa fa-check"></i></button> ';
+        html += '<button onclick="approveUsage(' + r.id + ',' + violationId + ',\'reject\')" ' +
+          'style="background:#e74c3c;border:none;border-radius:4px;padding:3px 7px;' +
+          'cursor:pointer;font-size:.7rem;color:#fff;" title="رفض">' +
+          '<i class="fa fa-times"></i></button>';
+      }
+      html += '</td></tr>';
+    });
+    html += '</tbody></table></div>';
+
+    // ── الإجمالي ──────────────────────────────────────
+    html += '<div style="background:#f0f4f9;border-radius:8px;padding:10px 14px;margin-bottom:12px;">';
+    html += '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">';
+    html += '<div style="text-align:center;">';
+    html += '<div style="font-size:.7rem;color:#888;">إجمالي مقابل الانتفاع</div>';
+    html += '<div style="font-size:1rem;font-weight:700;color:#0d3b6e;">' + fmt(data.total_value) + ' ج</div></div>';
+    html += '<div style="text-align:center;">';
+    html += '<div style="font-size:.7rem;color:#888;">ما تم سداده</div>';
+    html += '<div style="font-size:1rem;font-weight:700;color:#27ae60;">' + fmt(data.total_paid) + ' ج</div></div>';
+    html += '<div style="text-align:center;">';
+    html += '<div style="font-size:.7rem;color:#888;">المتبقي</div>';
+    html += '<div style="font-size:1rem;font-weight:700;color:#e74c3c;">' + fmt(data.total_remain) + ' ج</div></div>';
+    html += '</div></div>';
+
+  } else {
+    html += '<div style="text-align:center;padding:30px;color:#aaa;">';
+    html += '<i class="fa fa-history" style="font-size:2.5rem;margin-bottom:10px;display:block;"></i>';
+    html += '<div>لا توجد سجلات استغلال لهذه القطعة بعد</div></div>';
+  }
+
+  // ── زر إضافة ──────────────────────────────────────
+  if (canEdit) {
+    html += '<button onclick="openAddUsageModal(' + violationId + ')" ' +
+      'style="width:100%;padding:9px;border:1.5px dashed #a0b4d0;border-radius:8px;' +
+      'background:transparent;color:#0d3b6e;cursor:pointer;font-family:inherit;' +
+      'font-size:.82rem;font-weight:600;">' +
+      '<i class="fa fa-plus"></i> إضافة سجل استغلال جديد</button>';
+  }
+
+  return html;
+}
+
+// ══════════════════════════════════════════
+// نافذة إضافة سجل استغلال
+// ══════════════════════════════════════════
+var _addUsageViolationId = null;
+var _addUsageStep = 1;
+
+function openAddUsageModal(violationId) {
+  _addUsageViolationId = violationId;
+  _addUsageStep = 1;
+  loadUsageTypes().then(function(types) {
+    buildAddUsageModal(types);
+    document.getElementById('modal-add-usage').classList.add('open');
+    document.getElementById('modal-overlay').style.display = 'block';
+  });
+}
+
+function buildAddUsageModal(types) {
+  var zoneOptions = [
+    ['other',     'باقي المحافظات النيلية'],
+    ['warraq',    'منطقة الوراق'],
+    ['aswan',     'أسوان - الأقصر - أسيوط - المنصورة'],
+    ['urban_in',  'داخل الحيز العمراني'],
+    ['urban_out', 'خارج الحيز العمراني'],
+  ];
+  var typeOpts = '<option value="">— اختر نوع الاستغلال —</option>';
+  types.forEach(function(t) {
+    typeOpts += '<option value="' + t.id + '" data-rates=\'' +
+      JSON.stringify({warraq:t.rate_warraq, aswan:t.rate_aswan, other:t.rate_other,
+        urban_in:t.rate_urban_in, urban_out:t.rate_urban_out}) + '\'>' +
+      t.name + ' (' + (t.article||'') + ')</option>';
+  });
+  var zoneOpts = zoneOptions.map(function(z) {
+    return '<option value="' + z[0] + '"' + (z[0]==='other'?' selected':'') + '>' + z[1] + '</option>';
+  }).join('');
+
+  var el = document.getElementById('modal-add-usage-body');
+  if (!el) return;
+  el.innerHTML = '<div style="display:flex;flex-direction:column;gap:12px;">' +
+
+    '<div class="mf"><label>اسم المستغل <span class="req">*</span></label>' +
+    '<input type="text" id="au-occupant" placeholder="الاسم الكامل للمستغل"></div>' +
+
+    '<div class="mf"><label>نوع الاستغلال</label>' +
+    '<select id="au-type" onchange="onUsageTypeChange()">' + typeOpts + '</select></div>' +
+
+    '<div class="mf"><label>المنطقة الجغرافية</label>' +
+    '<select id="au-zone" onchange="onUsageZoneChange()">' + zoneOpts + '</select></div>' +
+
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">' +
+    '<div class="mf"><label>تاريخ البداية <span class="req">*</span></label>' +
+    '<input type="date" id="au-date-from" onchange="calcUsagePreview()"></div>' +
+    '<div class="mf"><label>تاريخ النهاية</label>' +
+    '<input type="date" id="au-date-to" onchange="calcUsagePreview()"></div></div>' +
+
+    '<div class="mf"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;">' +
+    '<input type="checkbox" id="au-ongoing" onchange="toggleOngoing(this)"> مستمر حتى الآن</label></div>' +
+
+    '<div class="mf"><label>المساحة المستغلة (م²) <span class="req">*</span></label>' +
+    '<input type="number" id="au-area" min="1" step="0.01" placeholder="0.00" onchange="calcUsagePreview()"></div>' +
+
+    '<div class="mf"><label>ما تم سداده (جنيه)</label>' +
+    '<input type="number" id="au-paid" min="0" step="0.01" placeholder="0.00"></div>' +
+
+    '<div class="mf"><label>ملاحظات</label>' +
+    '<textarea id="au-notes" rows="2" style="width:100%;padding:7px;border:1.5px solid #d0d7e3;' +
+    'border-radius:6px;font-family:inherit;font-size:.82rem;resize:none;"></textarea></div>' +
+
+    // ── حساب مبدئي ──
+    '<div id="au-preview" style="display:none;background:#f0f7ff;border-radius:8px;' +
+    'padding:12px;border:1.5px solid #c5d9f0;">' +
+    '<div style="font-size:.78rem;font-weight:700;color:#0d3b6e;margin-bottom:8px;">' +
+    '<i class="fa fa-calculator"></i> الحساب التفصيلي</div>' +
+    '<div id="au-breakdown" style="font-size:.75rem;"></div>' +
+    '<div id="au-total" style="font-size:1rem;font-weight:700;color:#0d3b6e;' +
+    'margin-top:8px;padding-top:8px;border-top:1px solid #c5d9f0;"></div>' +
+    '</div>' +
+
+    '</div>';
+}
+
+function toggleOngoing(cb) {
+  var dateToEl = document.getElementById('au-date-to');
+  if (dateToEl) {
+    dateToEl.disabled  = cb.checked;
+    dateToEl.style.background = cb.checked ? '#f5f5f5' : '#fff';
+  }
+  calcUsagePreview();
+}
+
+function onUsageTypeChange() {
+  onUsageZoneChange();
+  calcUsagePreview();
+}
+
+function onUsageZoneChange() {
+  calcUsagePreview();
+}
+
+var _previewTimer = null;
+function calcUsagePreview() {
+  clearTimeout(_previewTimer);
+  _previewTimer = setTimeout(function() {
+    var dateFrom  = document.getElementById('au-date-from').value;
+    var dateTo    = document.getElementById('au-date-to').value;
+    var isOngoing = document.getElementById('au-ongoing').checked;
+    var area      = parseFloat(document.getElementById('au-area').value) || 0;
+    if (!dateFrom || area <= 0) {
+      document.getElementById('au-preview').style.display = 'none';
+      return;
+    }
+    if (!isOngoing && !dateTo) {
+      document.getElementById('au-preview').style.display = 'none';
+      return;
+    }
+    var payload = {date_from:dateFrom, date_to:dateTo, is_ongoing:isOngoing, area:area};
+    fetch('/api/violations/' + _addUsageViolationId + '/usages/calculate/', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json','X-CSRFToken':getCsrfToken()},
+      body: JSON.stringify(payload)
+    }).then(function(r){return r.json();}).then(function(d){
+      if (!d.success) return;
+      var preview = document.getElementById('au-preview');
+      var breakdown = document.getElementById('au-breakdown');
+      var total = document.getElementById('au-total');
+      preview.style.display = 'block';
+      var bk = '<table style="width:100%;border-collapse:collapse;">';
+      bk += '<tr style="color:#555;border-bottom:0.5px solid #ddd;">' +
+        '<td style="padding:2px 4px;">القرار</td>' +
+        '<td style="padding:2px 4px;">من</td><td style="padding:2px 4px;">إلى</td>' +
+        '<td style="padding:2px 4px;">أيام</td>' +
+        '<td style="padding:2px 4px;">السعر/م²</td>' +
+        '<td style="padding:2px 4px;text-align:left;">القيمة/م²</td></tr>';
+      (d.breakdown||[]).forEach(function(b){
+        bk += '<tr style="border-bottom:0.5px solid #eee;">' +
+          '<td style="padding:2px 4px;font-size:.7rem;">' + b.decision + '</td>' +
+          '<td style="padding:2px 4px;">' + b.date_from + '</td>' +
+          '<td style="padding:2px 4px;">' + b.date_to + '</td>' +
+          '<td style="padding:2px 4px;">' + b.days.toLocaleString('ar') + '</td>' +
+          '<td style="padding:2px 4px;">' + b.rate + '</td>' +
+          '<td style="padding:2px 4px;text-align:left;">' + Number(b.value_per_m2).toFixed(2) + '</td></tr>';
+      });
+      bk += '</table>';
+      breakdown.innerHTML = bk;
+      total.innerHTML = 'المدة: ' + d.days_total.toLocaleString('ar') + ' يوم — ' +
+        'المساحة: ' + Number(area).toLocaleString('ar') + ' م² — ' +
+        '<span style="color:#e74c3c">إجمالي مقابل الانتفاع: <b>' +
+        Number(d.total_value).toLocaleString('ar') + ' جنيه</b></span>';
+    }).catch(function(){});
+  }, 600);
+}
+
+function saveUsageRecord() {
+  var btn = document.getElementById('au-save-btn');
+  var occupant  = document.getElementById('au-occupant').value.trim();
+  var dateFrom  = document.getElementById('au-date-from').value;
+  var area      = parseFloat(document.getElementById('au-area').value) || 0;
+  if (!occupant)  { showToast('أدخل اسم المستغل', 'error'); return; }
+  if (!dateFrom)  { showToast('أدخل تاريخ البداية', 'error'); return; }
+  if (area <= 0)  { showToast('أدخل المساحة', 'error'); return; }
+
+  var typeEl = document.getElementById('au-type');
+  var payload = {
+    occupant_name: occupant,
+    usage_type_id: typeEl.value || null,
+    zone:          document.getElementById('au-zone').value,
+    area:          area,
+    date_from:     dateFrom,
+    date_to:       document.getElementById('au-date-to').value || null,
+    is_ongoing:    document.getElementById('au-ongoing').checked,
+    amount_paid:   parseFloat(document.getElementById('au-paid').value) || 0,
+    notes:         document.getElementById('au-notes').value,
+  };
+
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> جاري الحفظ...'; }
+  fetch('/api/violations/' + _addUsageViolationId + '/usages/add/', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json','X-CSRFToken':getCsrfToken()},
+    body: JSON.stringify(payload)
+  }).then(function(r){return r.json();}).then(function(d){
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa fa-save"></i> حفظ'; }
+    if (d.success) {
+      showToast(d.message, 'success');
+      document.getElementById('modal-add-usage').classList.remove('open');
+      document.getElementById('modal-overlay').style.display = 'none';
+      loadUsageRecords(_addUsageViolationId);
+    } else {
+      showToast(d.error || 'حدث خطأ', 'error');
+    }
+  }).catch(function(){
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa fa-save"></i> حفظ'; }
+    showToast('خطأ في الاتصال', 'error');
+  });
+}
+
+function approveUsage(usageId, violationId, action) {
+  fetch('/api/violations/' + violationId + '/usages/' + usageId + '/approve/', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json','X-CSRFToken':getCsrfToken()},
+    body: JSON.stringify({action: action})
+  }).then(function(r){return r.json();}).then(function(d){
+    if (d.success) {
+      showToast(action === 'approve' ? 'تمت الموافقة ✓' : 'تم الرفض', action === 'approve' ? 'success' : 'error');
+      loadUsageRecords(violationId);
+    }
+  });
+}
+
+function showUsageDetail(usageId, violationId) {
+  fetch('/api/violations/' + violationId + '/usages/')
+    .then(function(r){return r.json();})
+    .then(function(d){
+      var rec = (d.records||[]).find(function(r){ return r.id === usageId; });
+      if (!rec) return;
+      var fmt = function(n){ return Number((n||0).toFixed(2)).toLocaleString('ar'); };
+      var info = '<div style="direction:rtl;font-size:.82rem;">' +
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">' +
+        '<div style="background:#f8f9fa;border-radius:6px;padding:7px 10px;">' +
+        '<div style="font-size:.7rem;color:#888;">المستغل</div>' +
+        '<div style="font-weight:600;">' + rec.occupant_name + '</div></div>' +
+        '<div style="background:#f8f9fa;border-radius:6px;padding:7px 10px;">' +
+        '<div style="font-size:.7rem;color:#888;">نوع الاستغلال</div>' +
+        '<div style="font-weight:600;">' + rec.usage_type_name + '</div></div>' +
+        '<div style="background:#f8f9fa;border-radius:6px;padding:7px 10px;">' +
+        '<div style="font-size:.7rem;color:#888;">المنطقة</div>' +
+        '<div style="font-weight:600;">' + rec.zone_label + '</div></div>' +
+        '<div style="background:#f8f9fa;border-radius:6px;padding:7px 10px;">' +
+        '<div style="font-size:.7rem;color:#888;">المساحة</div>' +
+        '<div style="font-weight:600;">' + fmt(rec.area) + ' م²</div></div>' +
+        '<div style="background:#f8f9fa;border-radius:6px;padding:7px 10px;">' +
+        '<div style="font-size:.7rem;color:#888;">من</div>' +
+        '<div style="font-weight:600;">' + (rec.date_from||'—') + '</div></div>' +
+        '<div style="background:#f8f9fa;border-radius:6px;padding:7px 10px;">' +
+        '<div style="font-size:.7rem;color:#888;">إلى</div>' +
+        '<div style="font-weight:600;">' + (rec.is_ongoing ? 'مستمر' : (rec.date_to||'—')) + '</div></div>' +
+        '</div>' +
+        '<div style="background:#e8f4fd;border-radius:8px;padding:10px;margin-top:10px;">' +
+        '<div style="display:flex;justify-content:space-between;"><span>مقابل الانتفاع المحسوب:</span>' +
+        '<strong style="color:#0d3b6e;">' + fmt(rec.calculated_value) + ' ج</strong></div>' +
+        '<div style="display:flex;justify-content:space-between;margin-top:4px;"><span>ما تم سداده:</span>' +
+        '<strong style="color:#27ae60;">' + fmt(rec.amount_paid) + ' ج</strong></div>' +
+        '<div style="display:flex;justify-content:space-between;margin-top:4px;border-top:1px solid #c5d9f0;padding-top:4px;"><span>المتبقي:</span>' +
+        '<strong style="color:#e74c3c;">' + fmt(rec.remaining) + ' ج</strong></div>' +
+        '</div>' +
+        (rec.notes ? '<div style="margin-top:8px;background:#fff3cd;border-radius:6px;padding:7px 10px;font-size:.78rem;">' + rec.notes + '</div>' : '') +
+        '</div>';
+      showToast(info, 'info');
+    });
+}
 
 function openDetailModal(id) {
   if (!id) return;
+  _currentViolationId = id;
+
+  // إعادة ضبط التبويبات للبيانات
+  document.querySelectorAll('.detail-tab').forEach(function(t,i) {
+    t.style.color       = i===0 ? '#0d3b6e' : '#888';
+    t.style.borderBottom= i===0 ? '2px solid #0d3b6e' : '2px solid transparent';
+    t.style.fontWeight  = i===0 ? '600' : 'normal';
+  });
+  document.getElementById('detail-panel-data').style.display  = 'block';
+  document.getElementById('detail-panel-usage').style.display = 'none';
 
   openModal('modal-detail');
-  document.getElementById('detail-modal-body').innerHTML =
+  document.getElementById('detail-panel-data').innerHTML =
     '<div style="text-align:center;padding:30px;"><i class="fa fa-spinner fa-spin"></i> جاري التحميل…</div>';
   document.getElementById('detail-modal-code').textContent = '';
 
@@ -1257,7 +1739,7 @@ function openDetailModal(id) {
       body += '<button onclick="addNote(' + id + ')" style="padding:7px 12px;background:#0d3b6e;color:#fff;border:none;border-radius:6px;cursor:pointer;font-family:inherit;font-size:.8rem;">إضافة</button>';
       body += '</div></div>';
 
-      document.getElementById('detail-modal-body').innerHTML = body;
+      document.getElementById('detail-panel-data').innerHTML = body;
       if (typeof loadNotes === 'function') { try { loadNotes(id); } catch(e) {} }
 
       // ── تهيئة لوحة PDF ─────────────────────────────────────────
@@ -1307,14 +1789,14 @@ function openDetailModal(id) {
     })
     .catch(function(err) {
       console.error(err);
-      document.getElementById('detail-modal-body').innerHTML =
+      document.getElementById('detail-panel-data').innerHTML =
         '<div style="padding:20px;color:#e74c3c;text-align:center;">حدث خطأ: ' + err.message + '</div>';
     });
 }
 
 // ── استعادة لون القطعة عند إغلاق النافذة ─────────────
 function closeAllModals() {
-  ['modal-form','modal-pending','modal-detail'].forEach(function(id) {
+  ['modal-form','modal-pending','modal-detail','modal-add-usage'].forEach(function(id) {
     var el = document.getElementById(id);
     if (el) el.classList.remove('open');
   });
@@ -1711,6 +2193,7 @@ var totalArea = parseFloat("{{ overall.total_area|default:0 }}") || 0;
 document.getElementById('h-area').textContent = Math.round(totalArea).toLocaleString('ar');
 loadGovsPanel();
 loadData();
+loadUsageTypes(); // تحميل أنواع الاستغلال مسبقاً
 
 // ══════════════════════════════════════════
 // PENDING NOTIFICATIONS — تحديث كل 30 ثانية

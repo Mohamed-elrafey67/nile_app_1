@@ -210,3 +210,216 @@ class AuditLog(models.Model):
     def __str__(self):
         user = self.user.username if self.user else 'غير معروف'
         return f"{self.get_action_display()} — {user} — {self.timestamp.strftime('%Y-%m-%d %H:%M')}"
+
+
+# ══════════════════════════════════════════════════════════════════
+# القرارات الوزارية — جدول الفئات التاريخي
+# ══════════════════════════════════════════════════════════════════
+class MinistryDecision(models.Model):
+    """
+    جدول القرارات الوزارية لمقابل الانتفاع.
+    يحتوي على كل القرارات من 1987 حتى الآن مع فئاتها السنوية واليومية.
+    """
+    decision_number = models.CharField(max_length=100, verbose_name='رقم القرار',
+                                       help_text='مثال: 14717 لسنة 1987')
+    date_from       = models.DateField(verbose_name='تاريخ البداية')
+    date_to         = models.DateField(null=True, blank=True, verbose_name='تاريخ النهاية',
+                                       help_text='اتركه فارغاً إذا كان سارياً حتى الآن')
+    rate_per_year   = models.DecimalField(max_digits=12, decimal_places=4,
+                                          verbose_name='الفئة السنوية (جنيه/م²)')
+    notes           = models.TextField(blank=True, verbose_name='ملاحظات')
+    order           = models.PositiveIntegerField(default=0, verbose_name='الترتيب')
+
+    class Meta:
+        verbose_name        = 'قرار وزاري'
+        verbose_name_plural = 'القرارات الوزارية'
+        ordering            = ['order', 'date_from']
+
+    def __str__(self):
+        return self.decision_number
+
+    @property
+    def rate_per_day(self):
+        return float(self.rate_per_year) / 365.0
+
+
+# ══════════════════════════════════════════════════════════════════
+# أنواع الاستغلال — من القرار 149 لسنة 2026
+# ══════════════════════════════════════════════════════════════════
+class UsageType(models.Model):
+    """
+    أنواع الاستغلال مع الفئات حسب المنطقة الجغرافية (القرار 149).
+    كل نوع له سعر مختلف في كل منطقة جغرافية.
+    """
+    DECISION_CHOICES = [
+        ('148', 'القرار 148 لسنة 2026 — ترخيص'),
+        ('149', 'القرار 149 لسنة 2026 — مخالفة'),
+    ]
+
+    name            = models.CharField(max_length=200, verbose_name='نوع الاستغلال')
+    decision        = models.CharField(max_length=10, choices=DECISION_CHOICES,
+                                       default='149', verbose_name='القرار')
+    article         = models.CharField(max_length=100, blank=True, verbose_name='البند')
+
+    # الفئات حسب المنطقة الجغرافية (جنيه/م²/سنة)
+    rate_warraq     = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True,
+                                          verbose_name='منطقة الوراق')
+    rate_aswan      = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True,
+                                          verbose_name='أسوان-الأقصر-أسيوط-المنصورة')
+    rate_other      = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True,
+                                          verbose_name='باقي المحافظات النيلية')
+    rate_urban_in   = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True,
+                                          verbose_name='داخل الحيز العمراني')
+    rate_urban_out  = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True,
+                                          verbose_name='خارج الحيز العمراني')
+
+    unit            = models.CharField(max_length=20, default='م²',
+                                       verbose_name='وحدة الحساب')
+    is_active       = models.BooleanField(default=True, verbose_name='مفعّل')
+    order           = models.PositiveIntegerField(default=0, verbose_name='الترتيب')
+
+    class Meta:
+        verbose_name        = 'نوع استغلال'
+        verbose_name_plural = 'أنواع الاستغلال'
+        ordering            = ['order', 'name']
+
+    def __str__(self):
+        return self.name
+
+    def get_rate(self, zone):
+        """إرجاع الفئة حسب المنطقة الجغرافية"""
+        zone_map = {
+            'warraq':    self.rate_warraq,
+            'aswan':     self.rate_aswan,
+            'other':     self.rate_other,
+            'urban_in':  self.rate_urban_in,
+            'urban_out': self.rate_urban_out,
+        }
+        return float(zone_map.get(zone) or 0)
+
+
+# ══════════════════════════════════════════════════════════════════
+# سجلات الاستغلال — تتبع كل فترة استغلال لكل قطعة
+# ══════════════════════════════════════════════════════════════════
+class ViolationUsage(models.Model):
+    """
+    سجل استغلال واحد لقطعة أرض.
+    قطعة واحدة يمكن أن تحتوي على عدة سجلات (مستغلون متعاقبون).
+    """
+    ZONE_CHOICES = [
+        ('warraq',   'منطقة الوراق'),
+        ('aswan',    'أسوان - الأقصر - أسيوط - المنصورة'),
+        ('other',    'باقي المحافظات النيلية'),
+        ('urban_in', 'داخل الحيز العمراني'),
+        ('urban_out','خارج الحيز العمراني'),
+    ]
+    STATUS_CHOICES = [
+        ('pending',  'في الانتظار'),
+        ('approved', 'معتمد'),
+        ('rejected', 'مرفوض'),
+    ]
+
+    violation       = models.ForeignKey('Violation', on_delete=models.CASCADE,
+                                        related_name='usages', verbose_name='قطعة الأرض')
+    usage_type      = models.ForeignKey(UsageType, on_delete=models.PROTECT,
+                                        null=True, blank=True, verbose_name='نوع الاستغلال')
+
+    # بيانات المستغل
+    occupant_name   = models.CharField(max_length=300, verbose_name='اسم المستغل')
+    activity_desc   = models.CharField(max_length=500, blank=True, verbose_name='وصف النشاط')
+
+    # المنطقة والمساحة
+    zone            = models.CharField(max_length=20, choices=ZONE_CHOICES,
+                                       default='other', verbose_name='المنطقة الجغرافية')
+    area            = models.FloatField(verbose_name='المساحة المستغلة (م²)')
+
+    # فترة الاستغلال
+    date_from       = models.DateField(verbose_name='تاريخ بداية الاستغلال')
+    date_to         = models.DateField(null=True, blank=True,
+                                       verbose_name='تاريخ نهاية الاستغلال',
+                                       help_text='اتركه فارغاً إذا كان مستمراً')
+    is_ongoing      = models.BooleanField(default=False, verbose_name='مستمر حتى الآن')
+
+    # الحساب المالي
+    rate_per_year   = models.DecimalField(max_digits=12, decimal_places=4, default=0,
+                                          verbose_name='الفئة السنوية (جنيه/م²)')
+    calculated_value= models.DecimalField(max_digits=16, decimal_places=2, default=0,
+                                          verbose_name='مقابل الانتفاع المحسوب (جنيه)')
+    amount_paid     = models.DecimalField(max_digits=16, decimal_places=2, default=0,
+                                          verbose_name='ما تم سداده (جنيه)')
+
+    # الحالة وسير العمل
+    status          = models.CharField(max_length=20, choices=STATUS_CHOICES,
+                                       default='pending', verbose_name='الحالة')
+    notes           = models.TextField(blank=True, verbose_name='ملاحظات')
+
+    # التتبع
+    created_by      = models.ForeignKey(User, on_delete=models.SET_NULL,
+                                        null=True, related_name='usages_created',
+                                        verbose_name='أُدخل بواسطة')
+    approved_by     = models.ForeignKey(User, on_delete=models.SET_NULL,
+                                        null=True, blank=True, related_name='usages_approved',
+                                        verbose_name='اعتمده')
+    created_at      = models.DateTimeField(auto_now_add=True, verbose_name='تاريخ الإدخال')
+    updated_at      = models.DateTimeField(auto_now=True, verbose_name='آخر تعديل')
+
+    # استيراد من الملف
+    import_source   = models.CharField(max_length=100, blank=True,
+                                       verbose_name='مصدر الاستيراد')
+
+    class Meta:
+        verbose_name        = 'سجل استغلال'
+        verbose_name_plural = 'سجلات الاستغلال'
+        ordering            = ['violation', 'date_from']
+
+    def __str__(self):
+        return f"{self.violation.code} — {self.occupant_name} — {self.date_from}"
+
+    @property
+    def days(self):
+        from django.utils import timezone
+        end = self.date_to or timezone.now().date()
+        return (end - self.date_from).days
+
+    @property
+    def remaining(self):
+        return float(self.calculated_value) - float(self.amount_paid)
+
+    def calculate_value(self):
+        """
+        حساب مقابل الانتفاع بناءً على القرارات الوزارية المتعاقبة.
+        يطبق نفس منطق ورقة Template في الملف الأصلي.
+        """
+        from django.utils import timezone
+        end_date = self.date_to or timezone.now().date()
+        start    = self.date_from
+        total    = 0.0
+
+        decisions = MinistryDecision.objects.filter(
+            date_from__lte=end_date
+        ).order_by('date_from')
+
+        for dec in decisions:
+            d_start = dec.date_from
+            d_end   = dec.date_to or end_date
+
+            # تقاطع الفترتين
+            overlap_start = max(start, d_start)
+            overlap_end   = min(end_date, d_end)
+
+            if overlap_start > overlap_end:
+                continue
+
+            days  = (overlap_end - overlap_start).days
+            rate  = float(dec.rate_per_year)
+            total += days * (rate / 365.0)
+
+        # تطبيق الزيادة السنوية 15% بعد 2026
+        # (تُحسب لاحقاً للتراخيص الجديدة)
+        return round(total * self.area, 2)
+
+    def save(self, *args, **kwargs):
+        # حساب تلقائي للقيمة إذا لم تُدخل يدوياً
+        if self.calculated_value == 0 and self.area and self.date_from:
+            self.calculated_value = self.calculate_value()
+        super().save(*args, **kwargs)
