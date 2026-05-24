@@ -1146,6 +1146,7 @@ def export_pdf_view(request):
 # ══════════════════════════════════════════════════════════════════
 from .models import MinistryDecision, UsageType, ViolationUsage
 from decimal import Decimal
+from django.template.loader import render_to_string
 
 @login_required(login_url='login')
 def usage_list_api(request, pk):
@@ -1173,6 +1174,7 @@ def usage_list_api(request, pk):
             'activity_desc':   u.activity_desc,
             'usage_type_id':   u.usage_type_id,
             'usage_type_name': u.usage_type.name if u.usage_type else '—',
+            'basis':           u.basis,
             'zone':            u.zone,
             'zone_label':      u.get_zone_display(),
             'area':            u.area,
@@ -1182,24 +1184,29 @@ def usage_list_api(request, pk):
             'days':            u.days,
             'rate_per_year':   float(u.rate_per_year),
             'calculated_value':float(u.calculated_value),
+            'amount_before_2021': float(u.amount_before_2021),
             'amount_paid':     float(u.amount_paid),
             'remaining':       float(u.remaining),
+            'total_amount':    float(u.total_amount),
             'status':          u.status,
             'notes':           u.notes,
             'created_by':      u.created_by.get_full_name() or u.created_by.username if u.created_by else '—',
             'created_at':      u.created_at.strftime('%Y-%m-%d') if u.created_at else None,
         })
 
-    total_value   = sum(float(u.calculated_value) for u in usages if u.status == 'approved')
-    total_paid    = sum(float(u.amount_paid)       for u in usages if u.status == 'approved')
-    total_remain  = total_value - total_paid
+    approved = [u for u in usages if u.status == 'approved']
+    total_value   = sum(float(u.calculated_value) for u in approved)
+    total_before  = sum(float(u.amount_before_2021) for u in approved)
+    total_paid    = sum(float(u.amount_paid)       for u in approved)
+    total_remain  = (total_value + total_before) - total_paid
 
     return JsonResponse({
-        'records':      records,
-        'total_value':  total_value,
-        'total_paid':   total_paid,
-        'total_remain': total_remain,
-        'count':        len(records),
+        'records':         records,
+        'total_value':     total_value,
+        'total_before_2021': total_before,
+        'total_paid':      total_paid,
+        'total_remain':    total_remain,
+        'count':           len(records),
     })
 
 
@@ -1221,6 +1228,12 @@ def usage_add_api(request, pk):
     missing  = [f for f in required if not str(data.get(f, '')).strip()]
     if missing:
         return JsonResponse({'error': f'حقول مطلوبة: {", ".join(missing)}'}, status=400)
+
+    area = float(data.get('area', 0))
+    used = ViolationUsage.objects.filter(violation=v).exclude(pk=data.get('id')).aggregate(
+        s=models.Sum('area'))['s'] or 0
+    if area + float(used) > v.area_total:
+        return JsonResponse({'error': f'المساحة المستغلة مع الاستغلالات السابقة ({area:.2f}+{float(used):.2f}={area+float(used):.2f} م²) تتجاوز إجمالي مساحة القطعة ({v.area_total:.2f} م²)'}, status=400)
 
     try:
         from datetime import date as date_type
@@ -1244,17 +1257,23 @@ def usage_add_api(request, pk):
 
         status = 'approved' if role in ('supervisor', 'manager') else 'pending'
 
+        basis = data.get('basis', '149')
+        if usage_type:
+            basis = usage_type.decision
+
         u = ViolationUsage.objects.create(
             violation      = v,
             usage_type     = usage_type,
+            basis          = basis,
             occupant_name  = data['occupant_name'].strip(),
             activity_desc  = data.get('activity_desc', '').strip(),
             zone           = zone,
-            area           = float(data['area']),
+            area           = area,
             date_from      = date_from,
             date_to        = date_to,
             is_ongoing     = is_ongoing,
             rate_per_year  = Decimal(str(rate)),
+            amount_before_2021 = Decimal(str(data.get('amount_before_2021', 0) or 0)),
             amount_paid    = Decimal(str(data.get('amount_paid', 0) or 0)),
             notes          = data.get('notes', '').strip(),
             status         = status,
@@ -1297,7 +1316,7 @@ def usage_approve_api(request, pk, usage_id):
 
 @login_required(login_url='login')
 def usage_calculate_preview(request, pk):
-    """حساب مبدئي لمقابل الانتفاع قبل الحفظ"""
+    """حساب مبدئي لمقابل الانتفاع قبل الحفظ — يستخدم سعر نوع الاستغلال حسب المنطقة"""
     try:
         data = json.loads(request.body)
         from datetime import datetime
@@ -1311,14 +1330,27 @@ def usage_calculate_preview(request, pk):
         )
         area  = float(data.get('area', 0))
         zone  = data.get('zone', 'other')
+        usage_type_id = data.get('usage_type_id')
 
-        # الحساب بالقرارات المتعاقبة
+        # الحصول على السعر من نوع الاستغلال حسب المنطقة
+        rate = 0
+        if usage_type_id:
+            ut = UsageType.objects.filter(pk=usage_type_id).first()
+            if ut:
+                rate = ut.get_rate(zone)
+
+        if rate == 0:
+            return JsonResponse({'success': True, 'breakdown': [], 'total_per_m2': 0,
+                                 'total_value': 0, 'days_total': 0, 'area': area})
+
+        days_total = (date_to - date_from).days
+        total = round(days_total * (rate / 365.0) * area, 2)
+
+        # تفصيل واحد بالقرارات المتعاقبة
         decisions = MinistryDecision.objects.filter(
             date_from__lte=date_to
         ).order_by('date_from')
-
         breakdown = []
-        total_per_m2 = 0.0
 
         for dec in decisions:
             d_start = dec.date_from
@@ -1328,9 +1360,7 @@ def usage_calculate_preview(request, pk):
             if overlap_start > overlap_end:
                 continue
             days      = (overlap_end - overlap_start).days
-            rate      = float(dec.rate_per_year)
             val_per_m2= days * (rate / 365.0)
-            total_per_m2 += val_per_m2
             breakdown.append({
                 'decision':    dec.decision_number,
                 'date_from':   overlap_start.strftime('%Y-%m-%d'),
@@ -1340,13 +1370,10 @@ def usage_calculate_preview(request, pk):
                 'value_per_m2':round(val_per_m2, 4),
             })
 
-        total = round(total_per_m2 * area, 2)
-        days_total = (date_to - date_from).days
-
         return JsonResponse({
             'success':      True,
             'breakdown':    breakdown,
-            'total_per_m2': round(total_per_m2, 4),
+            'total_per_m2': round(days_total * (rate / 365.0), 4),
             'total_value':  total,
             'days_total':   days_total,
             'area':         area,
@@ -1358,9 +1385,111 @@ def usage_calculate_preview(request, pk):
 @login_required(login_url='login')
 def usage_types_api(request):
     """قائمة أنواع الاستغلال للقوائم المنسدلة"""
-    types = list(UsageType.objects.filter(is_active=True).values(
-        'id', 'name', 'article',
+    qs = UsageType.objects.filter(is_active=True)
+    decision = request.GET.get('decision', '')
+    if decision:
+        qs = qs.filter(decision=decision)
+    types = list(qs.values(
+        'id', 'name', 'article', 'decision',
         'rate_warraq', 'rate_aswan', 'rate_other',
         'rate_urban_in', 'rate_urban_out',
     ))
     return JsonResponse({'types': types})
+
+
+# ══════════════════════════════════════════════════════════════════
+# PRINT — طباعة سجلات الاستغلال
+# ══════════════════════════════════════════════════════════════════
+
+def _calc_usage_breakdown(u):
+    """حساب تفصيل مقابل الانتفاع لسجل استغلال — يستخدم سعر النوع حسب المنطقة"""
+    from datetime import date as date_type
+    end_date = u.date_to or date_type.today()
+    start = u.date_from
+    if not u.usage_type:
+        return []
+    rate = u.usage_type.get_rate(u.zone)
+    if rate == 0:
+        return []
+    decisions = MinistryDecision.objects.filter(date_from__lte=end_date).order_by('date_from')
+    rows = []
+    for dec in decisions:
+        d_start = dec.date_from
+        d_end = dec.date_to or end_date
+        overlap_start = max(start, d_start)
+        overlap_end = min(end_date, d_end)
+        if overlap_start > overlap_end:
+            continue
+        days = (overlap_end - overlap_start).days
+        val_per_m2 = days * (rate / 365.0)
+        rows.append({
+            'decision': dec.decision_number,
+            'date_from': overlap_start,
+            'date_to': overlap_end,
+            'days': days,
+            'rate': rate,
+            'value_per_m2': round(val_per_m2, 4),
+            'value': round(val_per_m2 * u.area, 2),
+        })
+    return rows
+
+
+@login_required(login_url='login')
+def usage_print_single(request, pk, usage_id):
+    """صفحة طباعة سجل استغلال واحد مع جدول الحساب"""
+    from django.utils import timezone
+    u = get_object_or_404(ViolationUsage, pk=usage_id, violation_id=pk)
+    v = u.violation
+
+    breakdown = _calc_usage_breakdown(u)
+    total_per_m2 = sum(r['value_per_m2'] for r in breakdown)
+    total_value = round(total_per_m2 * u.area, 2)
+
+    context = {
+        'usage': u,
+        'violation': v,
+        'breakdown': breakdown,
+        'total_per_m2': round(total_per_m2, 4),
+        'total_value': total_value,
+        'grand_total': float(u.calculated_value) + float(u.amount_before_2021),
+        'print_date': timezone.now(),
+        'user': request.user,
+    }
+    return render(request, 'violations/usage_print_single.html', context)
+
+
+@login_required(login_url='login')
+def usage_print_all(request, pk):
+    """صفحة طباعة كل سجلات الاستغلال لقطعة أرض مع الحسابات"""
+    from django.utils import timezone
+    v = get_object_or_404(Violation, pk=pk)
+    usages = ViolationUsage.objects.filter(violation=v).order_by('date_from')
+
+    usage_data = []
+    for u in usages:
+        breakdown = _calc_usage_breakdown(u)
+        total_per_m2 = sum(r['value_per_m2'] for r in breakdown)
+        usage_data.append({
+            'usage': u,
+            'breakdown': breakdown,
+            'total_per_m2': round(total_per_m2, 4),
+            'total_value': round(total_per_m2 * u.area, 2),
+        })
+
+    total_calc = sum(float(u.calculated_value) for u in usages if u.status == 'approved')
+    total_before = sum(float(u.amount_before_2021) for u in usages if u.status == 'approved')
+
+    context = {
+        'violation': v,
+        'usage_data': usage_data,
+        'summary': {
+            'count': usages.count(),
+            'total_calculated': total_calc,
+            'total_before_2021': total_before,
+            'total_grand': total_calc + total_before,
+            'total_area': v.area_total,
+        },
+        'print_date': timezone.now(),
+        'user': request.user,
+    }
+    return render(request, 'violations/usage_print_all.html', context)

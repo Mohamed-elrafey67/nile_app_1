@@ -40,6 +40,8 @@ urlpatterns = [
     path('api/violations/<int:pk>/usages/<int:usage_id>/approve/', views.usage_approve_api, name='usage_approve'),
     path('api/violations/<int:pk>/usages/calculate/',    views.usage_calculate_preview, name='usage_calculate'),
     path('api/usage-types/',                             views.usage_types_api,       name='usage_types'),
+    path('api/violations/<int:pk>/usages/<int:usage_id>/print/', views.usage_print_single, name='usage_print_single'),
+    path('api/violations/<int:pk>/usages/print-all/',    views.usage_print_all,       name='usage_print_all'),
 
     # Export
     path('api/export/excel/', views.export_excel_view, name='export_excel'),

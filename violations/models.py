@@ -324,6 +324,10 @@ class ViolationUsage(models.Model):
     usage_type      = models.ForeignKey(UsageType, on_delete=models.PROTECT,
                                         null=True, blank=True, verbose_name='نوع الاستغلال')
 
+    # أساس الاستغلال: ترخيص (القرار 148) أو مخالفة (القرار 149)
+    basis           = models.CharField(max_length=10, choices=UsageType.DECISION_CHOICES,
+                                       default='149', verbose_name='أساس الاستغلال')
+
     # بيانات المستغل
     occupant_name   = models.CharField(max_length=300, verbose_name='اسم المستغل')
     activity_desc   = models.CharField(max_length=500, blank=True, verbose_name='وصف النشاط')
@@ -345,6 +349,11 @@ class ViolationUsage(models.Model):
                                           verbose_name='الفئة السنوية (جنيه/م²)')
     calculated_value= models.DecimalField(max_digits=16, decimal_places=2, default=0,
                                           verbose_name='مقابل الانتفاع المحسوب (جنيه)')
+    amount_before_2021 = models.DecimalField(
+        max_digits=16, decimal_places=2, default=0,
+        verbose_name='مقابل انتفاع قبل 17/10/2021 (جنيه)',
+        help_text='قيمة مقطوعة للفترة السابقة لتولى الوزارة'
+    )
     amount_paid     = models.DecimalField(max_digits=16, decimal_places=2, default=0,
                                           verbose_name='ما تم سداده (جنيه)')
 
@@ -385,38 +394,28 @@ class ViolationUsage(models.Model):
     def remaining(self):
         return float(self.calculated_value) - float(self.amount_paid)
 
+    @property
+    def total_amount(self):
+        """إجمالي مقابل الانتفاع شامل المستحقات السابقة"""
+        return float(self.calculated_value) + float(self.amount_before_2021)
+
     def calculate_value(self):
         """
-        حساب مقابل الانتفاع بناءً على القرارات الوزارية المتعاقبة.
-        يطبق نفس منطق ورقة Template في الملف الأصلي.
+        حساب مقابل الانتفاع بناءً على سعر نوع الاستغلال حسب المنطقة.
         """
+        if not self.usage_type:
+            return 0
+        rate = self.usage_type.get_rate(self.zone)
+        if rate == 0:
+            return 0
+
         from django.utils import timezone
         end_date = self.date_to or timezone.now().date()
-        start    = self.date_from
-        total    = 0.0
+        days = (end_date - self.date_from).days
+        if days <= 0:
+            return 0
 
-        decisions = MinistryDecision.objects.filter(
-            date_from__lte=end_date
-        ).order_by('date_from')
-
-        for dec in decisions:
-            d_start = dec.date_from
-            d_end   = dec.date_to or end_date
-
-            # تقاطع الفترتين
-            overlap_start = max(start, d_start)
-            overlap_end   = min(end_date, d_end)
-
-            if overlap_start > overlap_end:
-                continue
-
-            days  = (overlap_end - overlap_start).days
-            rate  = float(dec.rate_per_year)
-            total += days * (rate / 365.0)
-
-        # تطبيق الزيادة السنوية 15% بعد 2026
-        # (تُحسب لاحقاً للتراخيص الجديدة)
-        return round(total * self.area, 2)
+        return round(days * (rate / 365.0) * self.area, 2)
 
     def save(self, *args, **kwargs):
         # حساب تلقائي للقيمة إذا لم تُدخل يدوياً
